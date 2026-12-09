@@ -3,15 +3,30 @@
 # shows the pattern; nothing runs there in this lab.
 
 data "aws_availability_zones" "available" {
+  # checkov:skip=CKV_AWS_394:Lab uses one AZ (names[0]); pinning a zone ID would hard-code the Region.
   state = "available"
 }
 
 resource "aws_vpc" "this" {
+  # checkov:skip=CKV2_AWS_11:Flow logs cost money (log storage); lab skip.
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
 
   tags = { Name = "${var.name}-vpc" }
+}
+
+# Every VPC comes with a "default" security group that lets its members talk
+# to each other and out to the internet. Nothing here uses it, so strip all
+# its rules. Anything put in it by mistake gets no traffic. Free.
+resource "aws_default_security_group" "this" {
+  vpc_id = aws_vpc.this.id
+
+  # Empty on purpose: no traffic in, no traffic out.
+  ingress = []
+  egress  = []
+
+  tags = { Name = "${var.name}-default-locked" }
 }
 
 # The internet gateway is the VPC's door to the internet. Free.
@@ -22,6 +37,7 @@ resource "aws_internet_gateway" "this" {
 }
 
 resource "aws_subnet" "public" {
+  # checkov:skip=CKV_AWS_130:By design: public subnet for the web server; no NAT or load balancer (cost).
   vpc_id                  = aws_vpc.this.id
   cidr_block              = var.public_subnet_cidr
   availability_zone       = data.aws_availability_zones.available.names[0]

@@ -49,3 +49,15 @@ jobs:
         run: |
           tflint --init
           tflint --recursive --format compact
+
+      # Security scan: Checkov reads the .tf files and flags risky settings.
+      # Installed from PyPI at a pinned version (no third-party action code).
+      # Accepted risks are skipped inline with "checkov:skip" plus a reason.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Security scan (Checkov)
+        run: |
+          pip install --quiet checkov==3.4.14
+          checkov --directory . --framework terraform --compact --quiet

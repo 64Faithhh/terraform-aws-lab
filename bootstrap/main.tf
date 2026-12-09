@@ -14,6 +14,10 @@ provider "aws" {
 }
 
 resource "aws_s3_bucket" "state" {
+  # checkov:skip=CKV_AWS_18:Access logs need a second bucket; overkill for a one-person lab.
+  # checkov:skip=CKV_AWS_144:Cross-Region replication is not allowed in this AWS project (one Region).
+  # checkov:skip=CKV_AWS_145:AES256 already encrypts at rest; a KMS key adds cost and key admin.
+  # checkov:skip=CKV2_AWS_62:Nothing listens for bucket events, so notifications add nothing.
   # AWS adds a random suffix so the name is unique worldwide.
   bucket_prefix = "tf-state-${var.project}-"
 
@@ -50,4 +54,29 @@ resource "aws_s3_bucket_public_access_block" "state" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+}
+
+# Clean up old copies: keep the newest 10 old versions of the state forever,
+# delete older ones after 90 days, and clear half-finished uploads. Free.
+resource "aws_s3_bucket_lifecycle_configuration" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  rule {
+    id     = "tidy-old-state-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days           = 90
+      newer_noncurrent_versions = 10
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+
+  # Versioning must be on before lifecycle rules for old versions apply.
+  depends_on = [aws_s3_bucket_versioning.state]
 }

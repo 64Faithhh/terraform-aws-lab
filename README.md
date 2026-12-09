@@ -33,7 +33,7 @@ flowchart LR
 | **Web server toggle** | `enable_web_server = false` by default. The network, firewall and IAM role are free to keep. Only the server costs money, and only while it's on. |
 | **No SSH** | No key pair, no port 22. You get a shell through SSM Session Manager using an IAM role. The firewall allows only HTTP from your own IP. IMDSv2 is required and the disk is encrypted. |
 | **Budget alarm** | Emails at 50% and 100% of a $1 monthly budget, plus a forecast warning. |
-| **Tests + CI** | `terraform test` with a mocked AWS provider proves the server is off by default, only port 80 is open, and bad input is rejected. GitHub Actions runs fmt, validate, tests and tflint on every push. |
+| **Tests + CI** | `terraform test` with a mocked AWS provider proves the server is off by default, only port 80 is open, and bad input is rejected. GitHub Actions runs fmt, validate, tests, tflint and a Checkov security scan on every push. |
 
 ## Screenshots
 
@@ -57,7 +57,7 @@ envs/lab/             the lab itself: wires the modules, uses the S3 backend
 modules/network/      VPC, subnets, internet gateway, route tables
 modules/web_server/   EC2 + security group + SSM role (toggle with `enabled`)
 modules/budget/       monthly cost budget with email alerts
-.github/workflows/    CI: fmt, validate, test, tflint
+.github/workflows/    CI: fmt, validate, test, tflint, Checkov
 ```
 
 ## Prerequisites
@@ -134,7 +134,27 @@ Then check the AWS Billing console the next day. Look under **Bills** and **Cost
 terraform fmt -check -recursive
 for d in modules/*; do terraform -chdir=$d init -backend=false && terraform -chdir=$d test; done
 tflint --init && tflint --recursive
+checkov -d . --framework terraform    # pip install checkov
 ```
+
+## Security scan
+
+CI runs [Checkov](https://www.checkov.io/) on every push. It reads the Terraform files (no AWS access) and fails the build on risky settings. Two findings were fixed:
+
+- The VPC's default security group now has no rules (`aws_default_security_group`).
+- The state bucket has a lifecycle rule: old state versions are cleaned up after 90 days (newest 10 kept), and half-finished uploads after 7.
+
+The rest are skipped on purpose, each with an inline `checkov:skip` comment:
+
+| Check | What it wants | Why skipped |
+|---|---|---|
+| CKV_AWS_130 | No public IPs on subnets | The public subnet is meant for the web server. A NAT or load balancer would cost money. |
+| CKV_AWS_394 | Pin AZs by zone ID | The lab uses one AZ. Pinning a zone ID would hard-code the Region. |
+| CKV2_AWS_11 | VPC flow logs | Log storage costs money. |
+| CKV_AWS_18 | S3 access logging | Needs a second bucket. Overkill for a one-person lab. |
+| CKV_AWS_144 | S3 cross-Region replication | Not allowed: this AWS project uses one Region. |
+| CKV_AWS_145 | KMS encryption on S3 | AES256 already encrypts at rest. A KMS key adds cost and key admin. |
+| CKV2_AWS_62 | S3 event notifications | Nothing listens for bucket events. |
 
 ## What I learned
 

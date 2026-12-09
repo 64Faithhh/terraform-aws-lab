@@ -34,6 +34,15 @@ run "private_route_table_has_no_internet_route" {
   }
 }
 
+run "default_security_group_is_locked" {
+  command = plan
+
+  assert {
+    condition     = length(aws_default_security_group.this.ingress) == 0 && length(aws_default_security_group.this.egress) == 0
+    error_message = "The VPC's default security group must have no rules."
+  }
+}
+
 run "bad_cidr_rejected" {
   command = plan
 

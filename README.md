@@ -45,6 +45,10 @@ Deployed to a real AWS account (us-east-2) on 2026-12-08, then the server was sw
 
 ![Budget: $1.00 limit, $0.00 used](docs/screenshots/budget.png)
 
+Whole demo, server included, cost **$0.00** this month. Launching the EC2 instance and setting up the budget also completed two AWS credit activities (+$40 in credits):
+
+![Cost and usage: $0.00 this month, 2 credit activities completed](docs/screenshots/cost-and-credits.png)
+
 ## Repo layout
 
 ```

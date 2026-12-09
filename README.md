@@ -9,7 +9,7 @@ A small, real AWS environment built entirely with Terraform: a VPC with public a
 ```mermaid
 flowchart LR
   user([You, from your IP only]) -- HTTP :80 --> igw[Internet Gateway]
-  subgraph aws[AWS account - us-east-1]
+  subgraph aws[AWS account - us-east-2]
     subgraph vpc[VPC 10.0.0.0/16]
       igw --> pub
       subgraph pub[Public subnet 10.0.1.0/24]
@@ -90,7 +90,7 @@ terraform -chdir=envs/lab apply
 
 ## Cost
 
-Prices are us-east-1 on-demand and change over time. New AWS accounts get free-tier credits, which cover all of this.
+Prices are us-east-2 on-demand and change over time. New AWS accounts get free-tier credits, which cover all of this.
 
 | Resource | When it costs | Roughly |
 |---|---|---|

@@ -1,0 +1,131 @@
+# terraform-aws-lab
+
+[![terraform-ci](https://github.com/64Faithhh/terraform-aws-lab/actions/workflows/terraform-ci.yml/badge.svg)](https://github.com/64Faithhh/terraform-aws-lab/actions/workflows/terraform-ci.yml)
+
+A small, real AWS environment built entirely with Terraform: a VPC with public and private subnets, a locked-down web server you can switch on and off, remote state in S3, and a budget alarm. It is designed to cost **close to $0**.
+
+## What it builds
+
+```mermaid
+flowchart LR
+  user([You, from your IP only]) -- HTTP :80 --> igw[Internet Gateway]
+  subgraph aws[AWS account - us-east-1]
+    subgraph vpc[VPC 10.0.0.0/16]
+      igw --> pub
+      subgraph pub[Public subnet 10.0.1.0/24]
+        ec2["EC2 t3.micro + nginx<br/>(off by default)"]
+      end
+      subgraph priv[Private subnet 10.0.2.0/24]
+        none[no internet route]
+      end
+    end
+    ssm[Systems Manager<br/>Session Manager] -. shell, no SSH .-> ec2
+    s3[(S3 state bucket<br/>versioned + encrypted)]
+    budget[AWS Budget $1/mo<br/>email at 50% / 100%]
+  end
+  tf[Terraform] -- state + lock file --> s3
+```
+
+| Piece | Why it's built this way |
+|---|---|
+| **Remote state in S3** | Terraform's record of what it built lives in a versioned, encrypted, private bucket with S3-native locking (`use_lockfile`). No DynamoDB table needed. |
+| **VPC, no NAT Gateway** | A public and a private subnet show the standard pattern. A NAT Gateway would cost ~$32/month, so the private subnet has no internet route at all. |
+| **Web server toggle** | `enable_web_server = false` by default. The network, firewall and IAM role are free to keep. Only the server costs money, and only while it's on. |
+| **No SSH** | No key pair, no port 22. You get a shell through SSM Session Manager using an IAM role. The firewall allows only HTTP from your own IP. IMDSv2 is required and the disk is encrypted. |
+| **Budget alarm** | Emails at 50% and 100% of a $1 monthly budget, plus a forecast warning. |
+| **Tests + CI** | `terraform test` with a mocked AWS provider proves the server is off by default, only port 80 is open, and bad input is rejected. GitHub Actions runs fmt, validate, tests and tflint on every push. |
+
+## Repo layout
+
+```
+bootstrap/            one-time: creates the S3 state bucket (local state)
+envs/lab/             the lab itself: wires the modules, uses the S3 backend
+modules/network/      VPC, subnets, internet gateway, route tables
+modules/web_server/   EC2 + security group + SSM role (toggle with `enabled`)
+modules/budget/       monthly cost budget with email alerts
+.github/workflows/    CI: fmt, validate, test, tflint
+```
+
+## Prerequisites
+
+- An AWS account. Use an IAM user or IAM Identity Center login, **not the root user**.
+- [Terraform](https://developer.hashicorp.com/terraform/install) >= 1.10 and [tflint](https://github.com/terraform-linters/tflint)
+- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), signed in (`aws configure` or `aws sso login`). Check with `aws sts get-caller-identity`.
+- Optional: the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) to connect from your terminal. You can also connect from the EC2 console.
+
+Never put access keys in this repo. `*.tfvars` and `backend.hcl` are git-ignored.
+
+## Setup
+
+```bash
+# 1. Create the state bucket (one time)
+terraform -chdir=bootstrap init
+terraform -chdir=bootstrap apply
+terraform -chdir=bootstrap output        # note state_bucket_name
+# bootstrap/terraform.tfstate stays on your PC (git-ignored). Keep it: you need it for teardown.
+
+# 2. Point the lab at that bucket
+cp envs/lab/backend.hcl.example envs/lab/backend.hcl          # fill in bucket name
+cp envs/lab/terraform.tfvars.example envs/lab/terraform.tfvars  # fill in email, IP, owner
+
+# 3. Build the network + budget (server stays off)
+terraform -chdir=envs/lab init -backend-config=backend.hcl
+terraform -chdir=envs/lab plan
+terraform -chdir=envs/lab apply
+```
+
+AWS sends a confirmation email for the budget alerts. Click it.
+
+## Demo the web server
+
+```bash
+# Turn it on (set enable_web_server = true in terraform.tfvars), then:
+terraform -chdir=envs/lab apply
+terraform -chdir=envs/lab output web_url               # open it (wait ~1 minute for boot)
+terraform -chdir=envs/lab output ssm_connect_command   # shell in, no SSH key
+
+# Take your screenshots, then turn it off again (enable_web_server = false):
+terraform -chdir=envs/lab apply
+```
+
+## Cost
+
+Prices are us-east-1 on-demand and change over time. New AWS accounts get free-tier credits, which cover all of this.
+
+| Resource | When it costs | Roughly |
+|---|---|---|
+| VPC, subnets, route tables, internet gateway, security group, IAM | never | $0 |
+| AWS Budget | first 2 budgets per account are free | $0 |
+| S3 state bucket | a few KB stored | < $0.01 / month |
+| EC2 t3.micro | only while `enable_web_server = true` | ~$0.0104 / hour |
+| Public IPv4 address | only while the server is on | $0.005 / hour |
+| 8 GB gp3 disk | only while the server exists | ~$0.001 / hour |
+
+A one-hour demo costs about **2 cents**. Left on all month it would be about $12, which is why the default is off and the budget alarm exists.
+
+## Teardown
+
+Destroy the lab first, then the state bucket:
+
+```bash
+terraform -chdir=envs/lab destroy     # removes server, network, budget
+terraform -chdir=bootstrap destroy    # removes the state bucket (and stored state)
+```
+
+Then check the AWS Billing console the next day. Look under **Bills** and **Cost Explorer**, and confirm nothing tagged `Project = terraform-aws-lab` is left in **Resource Groups > Tag Editor**.
+
+## Run the checks locally
+
+```bash
+terraform fmt -check -recursive
+for d in modules/*; do terraform -chdir=$d init -backend=false && terraform -chdir=$d test; done
+tflint --init && tflint --recursive
+```
+
+## What I learned
+
+- **Bootstrapping remote state.** The bucket that stores state can't be managed by the state it stores, so it gets its own small config with local state.
+- **Designing for cost.** Leaving out the NAT Gateway and making the server a toggle (`count = var.enabled ? 1 : 0`) keeps the always-on part of the lab free.
+- **Security by default.** No SSH or key pairs: SSM Session Manager with a least-privilege IAM role, HTTP from one IP only, IMDSv2 required, encrypted disk, private state bucket.
+- **Testing infrastructure without a cloud bill.** `terraform test` with `mock_provider` checks the rules that matter (server off by default, only port 80, input validation) in seconds, for free, in CI.
+- **Modules and interfaces.** Small modules with clear inputs and outputs, wired together in one root, with validation that gives readable errors instead of AWS errors.

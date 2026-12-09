@@ -1,0 +1,16 @@
+# Terraform working folders and state (state can hold secrets - never commit it)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+
+# Real variable/backend files hold your email, IP and bucket name - keep them local
+*.tfvars
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
+
+# Local scratch
+.superpowers/

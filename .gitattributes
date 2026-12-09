@@ -1,0 +1,2 @@
+# Keep LF everywhere: user_data.sh runs on Linux and breaks with Windows line endings.
+* text=auto eol=lf

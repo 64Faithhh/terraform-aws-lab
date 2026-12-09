@@ -35,6 +35,16 @@ flowchart LR
 | **Budget alarm** | Emails at 50% and 100% of a $1 monthly budget, plus a forecast warning. |
 | **Tests + CI** | `terraform test` with a mocked AWS provider proves the server is off by default, only port 80 is open, and bad input is rejected. GitHub Actions runs fmt, validate, tests and tflint on every push. |
 
+## Screenshots
+
+Deployed to a real AWS account (us-east-2) on 2026-12-08, then the server was switched off again.
+
+| Web page, served by nginx on EC2 | Shell through Session Manager (no SSH, no port 22) |
+|---|---|
+| ![Web page](docs/screenshots/web-page.png) | ![SSM session](docs/screenshots/ssm-session.png) |
+
+![Budget: $1.00 limit, $0.00 used](docs/screenshots/budget.png)
+
 ## Repo layout
 
 ```
@@ -74,7 +84,7 @@ terraform -chdir=envs/lab plan
 terraform -chdir=envs/lab apply
 ```
 
-AWS sends a confirmation email for the budget alerts. Click it.
+If AWS sends a confirmation email for the budget alerts, click it.
 
 ## Demo the web server
 

@@ -57,7 +57,8 @@ envs/lab/             the lab itself: wires the modules, uses the S3 backend
 modules/network/      VPC, subnets, internet gateway, route tables
 modules/web_server/   EC2 + security group + SSM role (toggle with `enabled`)
 modules/budget/       monthly cost budget with email alerts
-.github/workflows/    CI: fmt, validate, test, tflint, Checkov
+modules/github_oidc/  read-only AWS role that GitHub Actions logs in to (OIDC)
+.github/workflows/    CI: fmt, validate, test, tflint, Checkov; plan on pull requests
 ```
 
 ## Prerequisites
@@ -137,6 +138,17 @@ tflint --init && tflint --recursive
 checkov -d . --framework terraform    # pip install checkov
 ```
 
+## Plan on pull requests
+
+Every pull request gets a comment with the `terraform plan` for `envs/lab`, so you can see what would change before you merge.
+
+- **No AWS keys in GitHub.** The workflow logs in with OIDC. GitHub gives the run a short-lived signed token, and AWS swaps it for credentials that last 1 hour at most.
+- **Read-only role.** `modules/github_oidc` (applied from `bootstrap/`) makes a role that can only read the lab's resources and state. Plan runs with `-lock=false` because the role can't even write a lock file. A test fails if any write action sneaks into the policy.
+- **Locked to this repo.** The trust policy accepts only `pull_request` tokens from this repo, using GitHub's ID-based subject (`owner@ID/repo@ID`), so a renamed or re-created repo with the same name can't log in. Pull requests from forks are skipped.
+- **Private values stay hidden.** `alert_email` and `allowed_http_cidr` are marked `sensitive`, so the public comment shows `(sensitive value)`.
+
+Repository secrets it needs (Settings > Secrets and variables > Actions): `AWS_PLAN_ROLE_ARN` (from `terraform -chdir=bootstrap output github_plan_role_arn`), `TF_STATE_BUCKET`, `TF_VAR_OWNER`, `TF_VAR_ALERT_EMAIL`, `TF_VAR_ALLOWED_HTTP_CIDR`.
+
 ## Security scan
 
 CI runs [Checkov](https://www.checkov.io/) on every push. It reads the Terraform files (no AWS access) and fails the build on risky settings. Two findings were fixed:
@@ -155,6 +167,7 @@ The rest are skipped on purpose, each with an inline `checkov:skip` comment:
 | CKV_AWS_144 | S3 cross-Region replication | Not allowed: this AWS project uses one Region. |
 | CKV_AWS_145 | KMS encryption on S3 | AES256 already encrypts at rest. A KMS key adds cost and key admin. |
 | CKV2_AWS_62 | S3 event notifications | Nothing listens for bucket events. |
+| CKV_AWS_355 | No `"*"` resource in IAM policies | Only `ec2:Describe*` (read-only) uses it. EC2 Describe calls can't be limited to single resources. |
 
 ## What I learned
 

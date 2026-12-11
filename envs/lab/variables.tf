@@ -24,11 +24,13 @@ variable "enable_web_server" {
 variable "allowed_http_cidr" {
   description = "Your public IP + /32, e.g. 203.0.113.10/32. Only this can open the page."
   type        = string
+  sensitive   = true # hidden in plan output (plans are posted on public PRs)
 }
 
 variable "alert_email" {
   description = "Email for budget alerts."
   type        = string
+  sensitive   = true # hidden in plan output (plans are posted on public PRs)
 }
 
 variable "budget_limit_usd" {

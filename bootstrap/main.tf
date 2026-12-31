@@ -80,3 +80,16 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
   # Versioning must be on before lifecycle rules for old versions apply.
   depends_on = [aws_s3_bucket_versioning.state]
 }
+
+# Lets GitHub Actions run "terraform plan" on pull requests with a
+# read-only role and no stored AWS keys. Lives here (not in envs/lab) so
+# destroying the lab never removes CI's own login.
+module "github_oidc" {
+  source = "../modules/github_oidc"
+
+  name             = var.project
+  github_repo      = var.github_repo
+  region           = var.region
+  state_bucket_arn = aws_s3_bucket.state.arn
+  lab_prefix       = var.project
+}

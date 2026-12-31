@@ -1,0 +1,107 @@
+# On every pull request: log in to AWS with a short-lived, READ-ONLY role
+# (OIDC: no AWS keys stored in GitHub), run "terraform plan" for envs/lab,
+# and post the result as a comment on the pull request.
+# The role is made by bootstrap/ (modules/github_oidc) and can't change anything.
+name: terraform-plan
+# Actions are pinned to exact commit SHAs (version in the comment): this job
+# gets AWS credentials, so a hijacked version tag must not be able to run here.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the older plan.
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    # Pull requests from forks get no secrets and no AWS login: skip them.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write      # lets the job ask GitHub for an OIDC login token
+      pull-requests: write # lets it post the plan comment
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      # Same values as your local terraform.tfvars (which is not in git).
+      TF_VAR_owner: ${{ secrets.TF_VAR_OWNER }}
+      TF_VAR_alert_email: ${{ secrets.TF_VAR_ALERT_EMAIL }}
+      TF_VAR_allowed_http_cidr: ${{ secrets.TF_VAR_ALLOWED_HTTP_CIDR }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: us-east-2
+          role-session-name: plan-pr-${{ github.event.pull_request.number }}
+          mask-aws-account-id: true
+
+      - name: Init (connect to the S3 state)
+        env:
+          STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: terraform -chdir=envs/lab init -backend-config="bucket=$STATE_BUCKET" -backend-config="region=us-east-2"
+
+      # -lock=false: the role is read-only, so it can't write the lock file.
+      # Safe here because plan only reads; it never changes the state.
+      - name: Plan
+        id: plan
+        run: |
+          set +e
+          terraform -chdir=envs/lab plan -lock=false -no-color -detailed-exitcode > plan.txt 2>&1
+          code=$?
+          cat plan.txt
+          grep -vE 'Refreshing state|Reading\.\.\.|Read complete' plan.txt > plan-comment.txt
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Post plan on the pull request
+        if: always() && steps.plan.outputs.exitcode != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PLAN_EXIT: ${{ steps.plan.outputs.exitcode }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan:envs/lab -->';
+            let plan = fs.readFileSync('plan-comment.txt', 'utf8').trim();
+            const max = 60000;
+            if (plan.length > max) plan = '...(cut, see the run log)...\n' + plan.slice(-max);
+            const status = { '0': 'no changes', '2': 'changes found', '1': 'FAILED' }[process.env.PLAN_EXIT] || 'unknown';
+            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              marker,
+              `### terraform plan · envs/lab · ${status}`,
+              '<details><summary>Show plan</summary>',
+              '',
+              '```',
+              plan,
+              '```',
+              '</details>',
+              '',
+              `Commit ${sha} · [run log](${runUrl}) · read-only role, nothing was changed.`,
+            ].join('\n');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const old = comments.find(c => c.user.type === 'Bot' && c.body.includes(marker));
+            if (old) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      - name: Fail the check if plan failed
+        if: steps.plan.outputs.exitcode == '1'
+        run: exit 1
